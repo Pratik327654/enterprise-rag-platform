@@ -2142,7 +2142,7 @@ It creates an AuditLog instance, adds it to the SQLAlchemy session and commits t
 
 ### 6. API Integration
 
-Audit logging is integrated into three API operations.
+Audit logging is integrated into four API operations.
 
 **6.1 Document Upload**
 
@@ -2150,11 +2150,7 @@ Endpoint: `POST /documents/upload`
 
 Action: `DOCUMENT_UPLOAD`
 
-Tracks:
-- Successful document ingestion
-- HTTP validation failures
-- File validation failures
-- Unexpected ingestion errors
+Tracks successful document ingestion and failure scenarios, including validation and processing errors.
 
 **6.2 RAG Query**
 
@@ -2162,10 +2158,7 @@ Endpoint: `POST /query`
 
 Action: `QUESTION_QUERY`
 
-Tracks:
-- Successful question answering
-- Invalid query parameters
-- Unexpected query processing errors
+Tracks successful question answering and query processing failures.
 
 Raw user questions are not stored in audit details.
 
@@ -2175,6 +2168,22 @@ Endpoint: `GET /documents/count`
 
 Action: `DOCUMENT_COUNT`
 
+Tracks successful document count retrieval and unexpected failures.
+
+**6.4 Authentication Login**
+
+Endpoint: `POST /auth/login`
+
+Action: `LOGIN`
+
+Resource: `AUTHENTICATION`
+
+Tracks:
+- Successful login events with the authenticated user ID.
+- Failed login attempts with a nullable user ID.
+- Login status and safe descriptive details.
+
+Passwords, password hashes and access tokens are not stored in audit records.
 Tracks:
 - Successful document count retrieval
 - Unexpected count retrieval failures
@@ -2202,7 +2211,7 @@ Migration operations:
 
 The migration preserves existing audit records.
 
-### 9. Testing and Validation
+## 9. Testing and Validation
 
 Unit tests were implemented in:
 
@@ -2216,10 +2225,28 @@ Test coverage includes:
 
 190 passed.
 
-Actual database verification confirmed records for:
+**Actual database verification confirmed records for:**
 - Document upload success and failure.
 - RAG query success.
 - Document count success.
+- Login success.
+
+**Login verification:**
+
+A successful login event was verified in the SQLite `audit_logs` table with the following details:
+
+- Action: `LOGIN`
+- Status: `SUCCESS`
+- User ID: `2`
+- Details: `User logged in successfully.`
+
+The login failure audit path is implemented in the authentication route but has not been manually verified against the database.
+
+**Database schema verification:**
+
+The audit table was verified with the following columns:
+
+`id, user_id, action, resource, status, details, created_at`
 
 ### 10. Security and Privacy Considerations
 
@@ -2230,19 +2257,33 @@ Actual database verification confirmed records for:
 - Preserve database records during schema migrations.
 - Ensure audit logging failures do not silently conceal the original application failure.
 
-### 11. Current Scope and Future Enhancements
+## 11. Current Scope and Future Enhancements
 
-The current implementation covers document upload, RAG query and document count operations.
+The current implementation covers:
 
-Potential enhancements:
-- Login success and failure auditing.
-- Authentication event monitoring.
+- Document upload and ingestion.
+- RAG-based question answering.
+- Document count retrieval.
+- JWT-based user authentication.
+- Role-Based Access Control (RBAC).
+- Document-Level Access Control (DLAC).
+- Prompt injection protection.
+- Citation validation.
+- MCP security controls.
+- Audit logging for document upload, RAG queries, document count operations, and login success/failure events.
+
+**Potential future enhancements:**
+
+- Authentication event monitoring and suspicious login detection.
 - Audit log filtering and search.
 - Administrative audit history endpoint.
-- Audit retention policies.
-- Centralized audit monitoring.
+- Audit retention and archival policies.
+- Centralized audit monitoring and alerting.
+- Enhanced remote multi-user MCP identity propagation.
+- Advanced LLM evaluation and performance optimization.
+- Support for larger and more capable local or hosted LLMs.
 
-These enhancements are not part of the current completed implementation.
+These enhancements are planned improvements and are not part of the current completed implementation unless explicitly listed in the current scope.
 
 ### 12. Conclusion
 
