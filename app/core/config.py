@@ -43,5 +43,12 @@ class Settings:
     "cross-encoder/ms-marco-MiniLM-L-6-v2",
 )
 
+        # JWT Authentication Settings
+    JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
+    JWT_ALGORITHM = "HS256"
+    JWT_ACCESS_TOKEN_EXPIRE_MINUTES = 30
+
+    MCP_SERVICE_USER_ID = int(os.getenv("MCP_SERVICE_USER_ID", "0"))
+
 
 settings = Settings()

@@ -17,6 +17,7 @@ def make_chunk(
     chunk_id: str = "chunk-001",
     text: str = "Employees receive annual leave.",
     embedding: list[float] | None = None,
+    owner_id: int = 1,
 ) -> dict:
     return {
         "text": text,
@@ -27,6 +28,7 @@ def make_chunk(
             "file_type": "pdf",
             "page_number": 1,
             "chunk_index": 1,
+            "owner_id": owner_id,
         },
         "embedding": embedding or make_embedding(0),
     }
@@ -89,21 +91,118 @@ def test_metadata_is_preserved(vector_store):
 
 def test_similarity_search_returns_closest_chunk(vector_store):
     chunks = [
-        make_chunk("chunk-001", "Annual leave policy.", make_embedding(0)),
-        make_chunk("chunk-002", "Salary policy.", make_embedding(1)),
+        make_chunk(
+            chunk_id="chunk-001",
+            text="Annual leave policy.",
+            embedding=make_embedding(0),
+        ),
+        make_chunk(
+            chunk_id="chunk-002",
+            text="Employee salary policy.",
+            embedding=make_embedding(1),
+        ),
+    ]
+
+    vector_store.add_embeddings(chunks)
+
+    results = vector_store.similarity_search(
+        make_embedding(1),
+        top_k=1,
+    )
+
+    assert len(results) == 1
+    assert results[0]["metadata"]["chunk_id"] == "chunk-002"
+    assert results[0]["text"] == "Employee salary policy."
+
+
+def test_similarity_search_filters_user_a_documents(vector_store):
+    chunks = [
+       make_chunk(
+            "user-a-001",
+            "User A confidential document.",
+            make_embedding(0),
+            owner_id=1,
+        ),
+        make_chunk(
+            "user-b-001",
+            "User B confidential document.",
+            make_embedding(1),
+            owner_id=2,
+        ),
     ]
 
     vector_store.add_embeddings(chunks)
 
     results = vector_store.similarity_search(
         make_embedding(0),
-        top_k=1,
+        top_k=5,
+        where={"owner_id": 1},
     )
 
     assert len(results) == 1
-    assert results[0]["id"] == "chunk-001"
-    assert results[0]["text"] == "Annual leave policy."
+    assert results[0]["metadata"]["owner_id"] == 1
 
+
+def test_similarity_search_filters_user_b_documents(vector_store):
+    chunks = [
+        make_chunk(
+            "user-a-001",
+            "User A confidential document.",
+            make_embedding(0),
+            owner_id=1,
+        ),
+        make_chunk(
+            "user-b-001",
+            "User B confidential document.",
+            make_embedding(1),
+            owner_id=2,
+        ),
+    ]
+
+    vector_store.add_embeddings(chunks)
+
+    results = vector_store.similarity_search(
+        make_embedding(1),
+        top_k=5,
+        where={"owner_id": 2},
+    )
+
+    assert len(results) == 1
+    assert results[0]["metadata"]["owner_id"] == 2
+
+
+def test_similarity_search_admin_can_access_all_documents(vector_store):
+    chunks = [
+        make_chunk(
+            "user-a-001",
+            "User A confidential document.",
+            make_embedding(0),
+            owner_id=1,
+        ),
+        make_chunk(
+            "user-b-001",
+            "User B confidential document.",
+            make_embedding(1),
+            owner_id=2,
+        ),
+    ]
+
+    vector_store.add_embeddings(chunks)
+
+    results = vector_store.similarity_search(
+        make_embedding(0),
+        top_k=5,
+        where=None,
+    )
+
+    assert len(results) == 2
+
+    owner_ids = {
+        result["metadata"]["owner_id"]
+        for result in results
+    }
+
+    assert owner_ids == {1, 2}
 
 def test_search_returns_distance(vector_store):
     vector_store.add_embeddings([make_chunk()])

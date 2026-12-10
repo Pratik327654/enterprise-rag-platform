@@ -35,3 +35,11 @@ data/processed/*
 *.egg-info/
 build/
 dist/
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Local admin utility
+reset_admin_password.py

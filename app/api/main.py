@@ -16,6 +16,9 @@ from app.monitoring.metrics import (
     API_REQUEST_DURATION,
 )
 from app.pipeline.rag_pipeline import RAGPipeline
+from app.api.auth_routes import router as auth_router
+from app.security.database import Base, engine
+from app.security.models import User, AuditLog
 
 
 logger = logging.getLogger(__name__)
@@ -26,6 +29,9 @@ async def lifespan(app: FastAPI):
     """Initialize shared RAG components on application startup."""
 
     logger.info("Starting Enterprise RAG Platform API.")
+
+    Base.metadata.create_all(bind=engine)
+    logger.info("Database tables initialized.")
 
     app.state.rag_pipeline = RAGPipeline()
 
@@ -89,6 +95,7 @@ async def monitor_requests(request: Request, call_next):
 
 
 app.include_router(router)
+app.include_router(auth_router)
 
 # Prometheus metrics endpoint.
 metrics_app = make_asgi_app()

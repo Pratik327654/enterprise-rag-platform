@@ -26,9 +26,16 @@ def build_rag_prompt(query: str, context_chunks: list[dict]) -> str:
                 "Each context chunk must contain non-empty text."
             )
 
-        context_sections.append(f"[S{index}] {text.strip()}")
-
-    context = "\n\n".join(context_sections)
+        context_sections.append(
+          f'<document_excerpt source="S{index}">\n'
+          f'[S{index}] {text.strip()}\n'
+          f'</document_excerpt>'
+        )
+    context = (
+    "<untrusted_document_context>\n"
+    + "\n\n".join(context_sections)
+    + "\n</untrusted_document_context>"
+)
 
     return f"""Use the following document excerpts to answer the question.
 

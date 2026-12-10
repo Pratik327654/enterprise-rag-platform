@@ -15,7 +15,11 @@ from app.api.schemas import (
 from app.core.config import BASE_DIR
 from app.ingestion.validators import validate_file
 from app.pipeline.rag_pipeline import RAGPipeline
-
+from app.security.dependencies import get_current_user
+from app.security.models import User
+from app.security.audit import log_audit
+from app.security.database import get_db
+from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +44,8 @@ def get_rag_pipeline(request: Request) -> RAGPipeline:
 async def upload_document(
     file: UploadFile = File(...),
     pipeline: RAGPipeline = Depends(get_rag_pipeline),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     """Upload and ingest a supported document."""
 
@@ -94,13 +100,25 @@ async def upload_document(
 
         validate_file(str(destination))
 
-        result = pipeline.ingest_document(str(destination))
+        result = pipeline.ingest_document(
+            str(destination),
+            owner_id=current_user.id,
+)
 
         if result["status"] != "success":
             raise HTTPException(
                 status_code=422,
                 detail="Document contains no processable content.",
             )
+
+        log_audit(
+            db=db,
+            user_id=current_user.id,
+            action="DOCUMENT_UPLOAD",
+            resource=original_filename,
+            status="SUCCESS",
+            details="Document uploaded and ingested successfully.",
+)
 
         return IngestionResponse(
             filename=original_filename,
@@ -110,11 +128,34 @@ async def upload_document(
             status=result["status"],
         )
 
-    except HTTPException:
+
+    except HTTPException as error:
+        db.rollback()
+
+        log_audit(
+            db=db,
+            user_id=current_user.id,
+            action="DOCUMENT_UPLOAD",
+            resource=original_filename,
+            status="FAILURE",
+            details=f"Upload rejected with HTTP {error.status_code}.",
+        )
+
         destination.unlink(missing_ok=True)
         raise
 
     except ValueError as error:
+        db.rollback()
+
+        log_audit(
+            db=db,
+            user_id=current_user.id,
+            action="DOCUMENT_UPLOAD",
+            resource=original_filename,
+            status="FAILURE",
+            details="File validation failed.",
+        )
+
         destination.unlink(missing_ok=True)
 
         raise HTTPException(
@@ -124,6 +165,17 @@ async def upload_document(
 
     except Exception as error:
         logger.exception("Document upload or ingestion failed.")
+
+        db.rollback()
+
+        log_audit(
+            db=db,
+            user_id=current_user.id,
+            action="DOCUMENT_UPLOAD",
+            resource=original_filename,
+            status="FAILURE",
+            details="Unexpected document ingestion error.",
+        )
 
         destination.unlink(missing_ok=True)
 
@@ -136,6 +188,7 @@ async def upload_document(
         await file.close()
 
 
+
 @router.post(
     "/query",
     response_model=QueryResponse,
@@ -143,6 +196,8 @@ async def upload_document(
 def ask_question(
     request: QueryRequest,
     pipeline: RAGPipeline = Depends(get_rag_pipeline),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     """Ask a question using the RAG knowledge base."""
 
@@ -151,11 +206,33 @@ def ask_question(
             query=request.question,
             top_k=request.top_k,
             top_n=request.top_n,
-        )
+            owner_id=current_user.id,
+            is_admin=(current_user.role == "admin"),
+)
+        log_audit(
+            db=db,
+            user_id=current_user.id,
+            action="QUESTION_QUERY",
+            resource="RAG_QUERY",
+            status="SUCCESS",
+            details="Question answered successfully.",
+)
+
 
         return QueryResponse(**result)
 
     except ValueError as error:
+        db.rollback()
+
+        log_audit(
+            db=db,
+            user_id=current_user.id,
+            action="QUESTION_QUERY",
+            resource="RAG_QUERY",
+            status="FAILURE",
+            details="Invalid query parameters.",
+        )
+
         raise HTTPException(
             status_code=400,
             detail=str(error),
@@ -164,10 +241,22 @@ def ask_question(
     except Exception as error:
         logger.exception("Question answering failed.")
 
+        db.rollback()
+
+        log_audit(
+            db=db,
+            user_id=current_user.id,
+            action="QUESTION_QUERY",
+            resource="RAG_QUERY",
+            status="FAILURE",
+            details="Unexpected question answering error.",
+        )
+
         raise HTTPException(
             status_code=500,
             detail="Failed to generate an answer.",
         ) from error
+
 
 
 @router.get(
@@ -176,16 +265,49 @@ def ask_question(
 )
 def get_document_count(
     pipeline: RAGPipeline = Depends(get_rag_pipeline),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     """Return the number of stored document chunks."""
 
+
     try:
+        where_filter = (
+            None
+            if current_user.role == "admin"
+            else {"owner_id": current_user.id}
+        )
+
+        total_chunks = pipeline.vector_store.count(
+            where=where_filter
+        )
+
+        log_audit(
+            db=db,
+            user_id=current_user.id,
+            action="DOCUMENT_COUNT",
+            resource="VECTOR_STORE",
+            status="SUCCESS",
+            details="Document count retrieved successfully.",
+        )
+
         return DocumentCountResponse(
-            total_chunks=pipeline.vector_store.count()
+            total_chunks=total_chunks
         )
 
     except Exception as error:
         logger.exception("Failed to retrieve document count.")
+
+        db.rollback()
+
+        log_audit(
+            db=db,
+            user_id=current_user.id,
+            action="DOCUMENT_COUNT",
+            resource="VECTOR_STORE",
+            status="FAILURE",
+            details="Failed to retrieve document count.",
+        )
 
         raise HTTPException(
             status_code=500,

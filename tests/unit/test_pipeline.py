@@ -30,9 +30,11 @@ class FakeRetriever:
     def __init__(self, results=None):
         self.results = results or []
         self.last_query = None
+        self.last_where = None
 
     def retrieve(self, query, top_k=5, where=None):
         self.last_query = query
+        self.last_where = where
         return self.results
 
 
@@ -125,7 +127,7 @@ def test_ingest_document_pipeline(
         ],
     )
 
-    result = pipeline.ingest_document("employee_policy.pdf")
+    result = pipeline.ingest_document("employee_policy.pdf",owner_id=1)
 
     assert result["status"] == "success"
     assert result["documents_processed"] == 1
@@ -155,7 +157,7 @@ def test_ingestion_stores_embeddings(
         ],
     )
 
-    pipeline.ingest_document("employee_policy.pdf")
+    pipeline.ingest_document("employee_policy.pdf",owner_id=1)
 
     assert len(pipeline.vector_store.stored_chunks) == 1
     assert "embedding" in pipeline.vector_store.stored_chunks[0]
@@ -178,7 +180,7 @@ def test_ingestion_handles_empty_chunks(
         lambda documents: [],
     )
 
-    result = pipeline.ingest_document("empty.txt")
+    result = pipeline.ingest_document("empty.txt",owner_id=1)
 
     assert result["status"] == "no_content"
     assert result["chunks_stored"] == 0
@@ -192,21 +194,59 @@ def test_ask_pipeline_returns_answer(
 
     result = pipeline.ask(
         "How many annual leave days?",
+         owner_id=1,
     )
 
     assert "20 days" in result["answer"]
 
 
 def test_ask_passes_query_to_retriever(pipeline):
-    pipeline.ask("What is the leave policy?")
+    pipeline.ask(
+        "What is the leave policy?",
+        owner_id=1,
+    )
 
     assert pipeline.retriever.last_query == (
         "What is the leave policy?"
     )
 
+    assert pipeline.retriever.last_where == {
+        "owner_id": 1
+    }
+
+
+def test_ask_applies_owner_filter_for_user(pipeline):
+    pipeline.ask(
+        "What is the leave policy?",
+        owner_id=1,
+    )
+
+    assert pipeline.retriever.last_where == {
+        "owner_id": 1
+    }
+
+
+def test_ask_removes_owner_filter_for_admin(pipeline):
+    pipeline.ask(
+        "What is the leave policy?",
+        is_admin=True,
+    )
+
+    assert pipeline.retriever.last_where is None
+
+
+def test_ask_rejects_missing_owner_id(pipeline):
+    with pytest.raises(
+        ValueError,
+        match="A valid owner_id is required",
+    ):
+        pipeline.ask("What is the leave policy?")
+
+    assert pipeline.retriever.last_query is None
+
 
 def test_ask_returns_no_context_response(pipeline):
-    result = pipeline.ask("Who is the CEO?")
+    result = pipeline.ask("Who is the CEO?",owner_id=1)
 
     assert "20 days" not in result["answer"]
 
@@ -218,7 +258,7 @@ def test_ask_rejects_empty_query(pipeline):
 
 def test_ingestion_rejects_empty_file_path(pipeline):
     with pytest.raises(ValueError):
-        pipeline.ingest_document("")
+        pipeline.ingest_document("",owner_id=1)
 
 
 def test_pipeline_uses_shared_dependencies():

@@ -254,11 +254,19 @@ class ChromaVectorStore:
                 f"Similarity search failed: {error}"
             ) from error
 
-    def count(self) -> int:
+    def count(self, where: dict | None = None) -> int:
         """Return the number of records in the collection."""
 
         try:
-            return self.collection.count()
+            if where is None:
+                return self.collection.count()
+
+            results = self.collection.get(
+                where=where,
+                include=[],
+            )
+
+            return len(results["ids"])
 
         except Exception as error:
             raise RetrievalError(

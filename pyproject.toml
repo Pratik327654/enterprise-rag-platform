@@ -24,7 +24,10 @@ dependencies = [
     "mcp>=2.3,<3",
     "langgraph>=1.2,<2",
     "prometheus-client",
-    "python-multipart"
+    "python-multipart",
+    "SQLAlchemy>=2.0,<3",
+    "PyJWT>=2.10,<3",
+    "pwdlib[argon2]>=0.2,<1"
  
 ]
 

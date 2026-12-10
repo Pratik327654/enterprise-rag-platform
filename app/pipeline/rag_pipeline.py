@@ -61,8 +61,19 @@ class RAGPipeline:
                 duration,
             )
 
-    def ingest_document(self, file_path: str) -> dict:
+    def ingest_document(
+    self,
+    file_path: str,
+    owner_id: int,
+) -> dict:
         """Load, chunk, embed and store a document."""
+
+        if (
+           not isinstance(owner_id, int)
+           or isinstance(owner_id, bool)
+           or owner_id <= 0
+):
+           raise ValueError("A valid owner_id is required.")
 
         if not isinstance(file_path, str) or not file_path.strip():
             raise ValueError("File path must be a non-empty string.")
@@ -78,6 +89,15 @@ class RAGPipeline:
             "chunking",
             lambda: chunk_documents(documents),
         )
+
+        # Attach document ownership to every chunk
+        for chunk in chunks:
+           metadata = chunk.get("metadata")
+
+           if not isinstance(metadata, dict):
+              raise ValueError("Chunk metadata is missing or invalid.")
+
+           metadata["owner_id"] = owner_id
 
         if not chunks:
             return {
@@ -119,11 +139,27 @@ class RAGPipeline:
         top_k: int = 5,
         top_n: int = 3,
         where: dict | None = None,
+        owner_id: int | None = None,
+        is_admin: bool = False,
     ) -> dict:
         """Retrieve, rerank and generate an answer."""
 
         if not isinstance(query, str) or not query.strip():
             raise ValueError("Query must be a non-empty string.")
+
+        if is_admin:
+           where = None
+        else:
+           if (
+               not isinstance(owner_id, int)
+               or isinstance(owner_id, bool)
+               or owner_id <= 0
+           ):
+               raise ValueError(
+                    "A valid owner_id is required for document retrieval."
+        )
+
+           where = {"owner_id": owner_id}
 
         logger.info("Starting RAG query processing.")
 
