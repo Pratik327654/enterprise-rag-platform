@@ -35,7 +35,7 @@ def sample_chunks():
 
 def test_generate_returns_answer_and_sources(sample_chunks):
     fake_llm = FakeLLM(
-        "Employees receive 20 annual leave days per year."
+        "Employees receive 20 annual leave days per year. [S1]"
     )
 
     generator = LLMGenerator(llm=fake_llm)
