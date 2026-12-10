@@ -38,7 +38,7 @@ The platform includes Grafana dashboards for monitoring API performance and RAG 
 
 The platform provides interactive API documentation using FastAPI Swagger UI.
 
-![Swagger API Documentation](docs/images/swagger-api.png)
+![Swagger API Documentation with JWT Authentication](swagger-authentication.png)
 
 ## System Architecture
 
