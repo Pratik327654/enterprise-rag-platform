@@ -20,6 +20,13 @@ The platform combines document ingestion, text chunking, embedding generation, v
 - **Monitoring:** Track API performance and RAG pipeline metrics using Prometheus and Grafana.
 - **Dockerization:** Run the API and monitoring services using Docker Compose.
 - **Persistent Storage:** Preserve vector database, uploaded documents, and monitoring data.
+- **JWT Authentication:** Secure user authentication using JSON Web Tokens.
+- **Role-Based Access Control (RBAC):** Enforce role-based permissions for protected operations.
+- **Document-Level Access Control (DLAC):** Restrict document access based on user ownership and permissions.
+- **Prompt Injection Protection:** Apply security controls against malicious prompt instructions.
+- **Citation Validation:** Validate citations in generated responses.
+- **Audit Logging:** Record document upload, RAG query, document count, and login success/failure events.
+- **MCP Security:** Apply access controls to Model Context Protocol tool operations.
 
 ## Monitoring Dashboard
 
@@ -35,40 +42,159 @@ The platform provides interactive API documentation using FastAPI Swagger UI.
 
 ## System Architecture
 
+The Enterprise RAG Platform follows a modular architecture combining document intelligence, secure API access, retrieval orchestration, LLM generation, evaluation, and monitoring.
+
+### High-Level Architecture
+
 ```text
                          USER
                            |
                            v
-                         FASTAPI
-                      /          \
-                     /            \
-          DOCUMENT PROCESSING    RAG QUERY
-                  |                  |
-               CHUNKING           LANGGRAPH
-                  |                  |
-              EMBEDDINGS         RETRIEVAL
-                  |                  |
-               CHROMADB          RERANKING
-                                     |
-                              CONTEXT VALIDATION
-                                     |
-                                  OLLAMA
-                                     |
-                              GENERATED ANSWER
+                    FASTAPI BACKEND
+                           |
+                           v
+                  SECURITY MIDDLEWARE
+                           |
+                 +---------+---------+
+                 |         |         |
+                JWT       RBAC      DLAC
+           Authentication Authorization Document Access
+                 |         |         |
+                 +---------+---------+
+                           |
+              +------------+------------+
+              |                         |
+              v                         v
+      DOCUMENT PROCESSING           RAG QUERY
+              |                         |
+              v                         v
+       DOCUMENT INGESTION           LANGGRAPH
+              |                         |
+              v                         v
+          CHUNKING                  RETRIEVAL
+              |                         |
+              v                         v
+         EMBEDDINGS                 RERANKING
+              |                         |
+              v                         v
+          CHROMADB               CONTEXT VALIDATION
+              |                         |
+              |                +--------+--------+
+              |                |                 |
+              |                v                 v
+              |             GENERATE       INSUFFICIENT
+              |                |              CONTEXT
+              |                v
+              |              OLLAMA
+              |                |
+              |                v
+              |         GENERATED ANSWER
+              |                |
+              +----------------+
+                               |
+                               v
+                       CITATION VALIDATION
+                               |
+                               v
+                         FINAL RESPONSE
 
-              EVALUATION MODULE
-                      |
-             +--------+---------+
-             |                  |
-       RETRIEVAL EVAL      LLM EVALUATION
-             |                  |
-       Precision@K          LLM JUDGE
-       Recall@K             Qwen2.5:3B
-       Hit Rate@K               |
-       MRR                Evaluation Metrics
 
-          MONITORING: PROMETHEUS --> GRAFANA
+                  SECURITY & AUDIT LAYER
+                           |
+          +----------------+----------------+
+          |                |                |
+       AUDIT LOGGING   MCP SECURITY   PROMPT INJECTION
+          |                |           PROTECTION
+          |                |
+          v                v
+       SQLITE DB      MCP TOOL ACCESS
+
+
+                  EVALUATION MODULE
+                           |
+                 +---------+---------+
+                 |                   |
+           RETRIEVAL EVAL       LLM EVALUATION
+                 |                   |
+           Precision@K           LLM JUDGE
+           Recall@K              Qwen2.5:3B
+           Hit Rate@K                |
+           MRR                 Evaluation Metrics
+
+
+              MONITORING & OBSERVABILITY
+                           |
+                    PROMETHEUS
+                           |
+                           v
+                       GRAFANA
+
+
+                  DEPLOYMENT LAYER
+                           |
+                     DOCKER COMPOSE
+                           |
+          +----------------+----------------+
+          |                |                |
+        FASTAPI         PROMETHEUS        GRAFANA
+        CONTAINER       CONTAINER         CONTAINER
 ```
+
+### Architecture Components
+
+- **FastAPI Backend:** Exposes document processing, authentication, and RAG APIs.
+- **Security Layer:** Implements JWT authentication, RBAC, and document-level access control.
+- **Document Processing:** Handles ingestion, chunking, embeddings, and ChromaDB storage.
+- **LangGraph Workflow:** Orchestrates retrieval, reranking, context validation, and generation.
+- **Generation Layer:** Uses Ollama for local LLM inference.
+- **Security & Audit:** Implements audit logging, MCP security, prompt injection protection, and citation validation.
+- **Evaluation Module:** Measures retrieval quality and generated answer quality.
+- **Monitoring:** Uses Prometheus and Grafana for observability.
+- **Deployment:** Uses Docker Compose to manage application and monitoring services.
+
+## Security Architecture
+
+The platform implements multiple security controls to protect user access, document operations, and AI-powered workflows.
+
+### 1. JWT Authentication
+- Token-based user authentication.
+- Secure access to protected API endpoints.
+- Login success and failure audit events.
+
+### 2. Role-Based Access Control (RBAC)
+- Role-based authorization.
+- Protected administrative operations.
+- Access restrictions based on assigned user roles.
+
+### 3. Document-Level Access Control (DLAC)
+- Document ownership-based access restrictions.
+- User-level document authorization.
+- Controlled document retrieval.
+
+### 4. Prompt Injection Protection
+- Security checks against malicious prompt instructions.
+- Protection for RAG input and context processing.
+
+### 5. Citation Validation
+- Validation of generated answer citations.
+- Improved traceability of retrieved document references.
+
+### 6. MCP Security
+- Controlled access to MCP tool operations.
+- Dedicated local STDIO service identity.
+- Owner-based access filtering.
+
+### 7. Audit Logging
+
+Audit events are recorded for:
+- Document upload — Success/Failure.
+- RAG query — Success/Failure.
+- Document count — Success/Failure.
+- User login — Success/Failure.
+
+Audit records are stored in a SQLite database with event details and timestamps.
+
+**Security Stack:** JWT, RBAC, DLAC, SQLite Audit Logging, and MCP Access Controls.
 
 ## RAG Workflow
 
@@ -79,6 +205,8 @@ The platform uses a LangGraph-based workflow to manage the question-answering pr
 3. **Context Validation:** Check whether sufficient relevant context is available.
 4. **Generate:** Generate a grounded response using the local LLM.
 5. **Insufficient Context:** Return an appropriate response when the retrieved context is insufficient.
+
+
 
 ### LangGraph Nodes
 
@@ -359,23 +487,60 @@ The platform uses Prometheus to collect application metrics and Grafana to visua
 - Reranking
 - Generation
 
-Grafana dashboards provide visibility into application performance, request latency, traffic, errors, and available pipeline-stage observations.
+   Grafana dashboards provide visibility into application performance, request latency, traffic, errors, and available pipeline-stage observations.
 
 ## Testing and Validation
 
-The platform has been validated through:
+The platform includes unit testing and functional verification across its major components.
 
-- API health checks
-- Document upload testing
-- RAG question-answering tests
-- LangGraph workflow testing
-- Retrieval and reranking validation
-- Retrieval evaluation metrics
-- LLM-based evaluation tests
-- Prometheus target verification
-- Grafana dashboard verification
-- Docker container health checks
-- ChromaDB persistence testing after API container restart
+### Test Coverage
+
+- API health checks.
+- Document upload and ingestion.
+- RAG question-answering workflow.
+- LangGraph workflow execution.
+- Retrieval and reranking validation.
+- Retrieval evaluation metrics.
+- LLM-based evaluation.
+- Authentication and authorization.
+- Audit logging.
+- ChromaDB persistence.
+- Docker container health checks.
+- Prometheus and Grafana monitoring.
+
+### Unit Test Results
+
+**Latest reported test execution:**
+
+| Metric | Result |
+|---|---:|
+| Total Tests Passed | 190 |
+| Failed Tests | 0 |
+
+### Audit Logging Verification
+
+The following audit events were verified in the SQLite database:
+
+- Document upload — Success and Failure.
+- RAG query — Success.
+- Document count — Success.
+- Login — Success.
+
+The login failure audit implementation is present but has not been manually verified against the database.
+
+### Running Unit Tests
+
+Install development dependencies:
+
+```bash
+pip install -e ".[dev]"
+```
+
+Run the test suite:
+
+```bash
+pytest tests/unit -v
+```
 
 ### Running Unit Tests
 
@@ -434,11 +599,19 @@ Additional project documentation is available in the `docs/` directory.
 
 ## Future Enhancements
 
-- Advanced Agentic AI capabilities
-- Multi-Agent workflow orchestration
-- Improved authentication and authorization
-- Advanced observability and alerting
-- Production deployment and scalability improvements
+The platform provides a foundation for further improvements in enterprise AI and document intelligence.
+
+Planned enhancements include:
+
+- **Advanced Agentic AI:** Introduce autonomous AI agents for complex document workflows.
+- **Multi-Agent Orchestration:** Coordinate specialized agents for retrieval, analysis, and response generation.
+- **Advanced Security Monitoring:** Add suspicious activity detection and security alerts.
+- **Audit Dashboard:** Provide searchable audit history and administrative monitoring.
+- **Remote MCP Authentication:** Improve identity propagation and authentication for remote multi-user MCP environments.
+- **RAG Optimization:** Improve retrieval quality, reranking, and response generation.
+- **LLM Optimization:** Explore larger and more capable models.
+- **Scalability:** Improve deployment architecture and production readiness.
+- **Advanced Observability:** Expand monitoring, tracing, and alerting capabilities.
 
 ## Author
 
