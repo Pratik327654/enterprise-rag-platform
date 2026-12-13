@@ -42,4 +42,7 @@ dist/
 *.sqlite3
 
 # Local admin utility
+reset_admin_password.pydata_cpu/
+
+data_cpu/
 reset_admin_password.py

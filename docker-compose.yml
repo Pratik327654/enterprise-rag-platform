@@ -1,8 +1,7 @@
-﻿services:
+﻿
+services:
   api:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: enterprise-rag-platform-api:cpu-test
     container_name: enterprise-rag-api
     ports:
       - "8000:8000"
@@ -16,7 +15,7 @@
       - "host.docker.internal:host-gateway"
     volumes:
       - ./chroma_db:/app/chroma_db
-      - ./data:/app/data
+      - ./data_cpu:/app/data
       - hf_cache:/app/.cache/huggingface
     mem_limit: 4g
     restart: unless-stopped
@@ -30,6 +29,7 @@
       timeout: 10s
       retries: 3
       start_period: 60s
+
 
   prometheus:
     image: prom/prometheus:v3.5.0

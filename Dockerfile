@@ -1,4 +1,5 @@
-﻿FROM python:3.11-slim
+﻿
+FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 HF_HOME=/app/.cache/huggingface OMP_NUM_THREADS=2 TOKENIZERS_PARALLELISM=false
 
@@ -9,7 +10,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 COPY pyproject.toml .
 COPY app ./app
 
-RUN python -m pip install --upgrade pip && pip install .
+RUN python -m pip install --upgrade pip \
+    && python -m pip install --index-url https://download.pytorch.org/whl/cpu torch \
+    && python -m pip install .
 
 RUN mkdir -p /app/chroma_db /app/data/raw /app/.cache/huggingface
 

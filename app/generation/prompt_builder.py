@@ -37,14 +37,26 @@ def build_rag_prompt(query: str, context_chunks: list[dict]) -> str:
     + "\n</untrusted_document_context>"
 )
 
-    return f"""Use the following document excerpts to answer the question.
+
+    source_ids = ", ".join(
+    f"[S{index}]"
+    for index in range(1, len(context_chunks) + 1)
+    )
+
+    return f"""Answer using only the document excerpts.
 
 Document excerpts:
 {context}
 
 Question: {query.strip()}
 
-Give a short answer based on the excerpts. Include the source reference.
-If the excerpts do not contain the answer, say you do not know.
+Give a short answer based on the excerpts.
+
+Rules:
+1. Add at least one exact source citation like [S1].
+2. Use only these source IDs: {source_ids}
+3. Never create or guess a source ID.
+4. Put the citation at the end of the answer.
+5. If the answer is not in the excerpts, say you do not know.
 
 Answer:"""
