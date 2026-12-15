@@ -1,600 +1,198 @@
 # Enterprise RAG Knowledge & Document Intelligence Platform
 
-An end-to-end **Retrieval-Augmented Generation (RAG) platform** for intelligent document processing, semantic search, and context-aware question answering using Large Language Models.
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB) ![FastAPI](https://img.shields.io/badge/FastAPI-API-087F73) ![ChromaDB](https://img.shields.io/badge/ChromaDB-Vector_store-6244BB) ![Ollama](https://img.shields.io/badge/Ollama-Local_LLM-2759A5) ![Docker CPU](https://img.shields.io/badge/Docker-CPU-1466AF)
 
-The platform combines document ingestion, text chunking, embedding generation, vector storage, semantic retrieval, reranking, LangGraph workflow orchestration, and LLM-based response generation. It also includes evaluation, monitoring, authentication, authorization, audit logging, and Docker-based deployment.
+Ask questions about PDF, DOCX and TXT files and trace answers back to their sources. This FastAPI service searches a user's documents, reranks the most relevant passages and sends the selected context to a local language model through Ollama.
 
-## Key Features
+**[Architecture](#architecture) · [Evaluation](#evaluation) · [Run locally](#run-locally) · [API guide](#api-guide) · [Monitoring](#monitoring) · [Tests](#tests-and-reproducibility)**
 
-- **Document Intelligence:** Upload and process PDF, DOCX, and TXT documents.
-- **Semantic Search:** Generate embeddings and store document chunks in ChromaDB.
-- **RAG Pipeline:** Generate context-aware answers using retrieved document information.
-- **Document Retrieval:** Retrieve relevant document chunks using vector similarity search.
-- **Reranking:** Improve retrieval relevance using a CrossEncoder reranker.
-- **LangGraph Workflow:** Orchestrate retrieval, reranking, context validation, and response generation.
-- **LLM Integration:** Use Ollama for local LLM inference.
-- **MCP Integration:** Support Model Context Protocol tools.
-- **Retrieval Evaluation:** Evaluate retrieval quality using Precision@K, Recall@K, Hit Rate@K, and MRR.
-- **LLM-based Evaluation:** Evaluate generated answers using Faithfulness, Answer Relevancy, Context Relevancy, and Answer Correctness.
-- **LLM Judge:** Use Qwen2.5:3B for LLM-based evaluation.
-- **Monitoring:** Track API and RAG pipeline metrics using Prometheus and Grafana.
-- **Dockerization:** Deploy the API and monitoring services using Docker Compose.
-- **CPU-Optimized Deployment:** Use CPU-only PyTorch dependencies to reduce Docker image size.
-- **JWT Authentication:** Secure user authentication using JSON Web Tokens.
-- **RBAC:** Enforce role-based permissions.
-- **Document-Level Access Control:** Restrict document access based on user ownership and permissions.
-- **Prompt Injection Protection:** Apply security controls against malicious prompt instructions.
-- **Citation Validation:** Validate generated citations against source IDs available in retrieved context.
-- **Audit Logging:** Record document upload, RAG query, document count, and login events.
-- **MCP Security:** Apply access controls to MCP tool operations.
+## From question to evidence
 
-## Monitoring Dashboard
+> How many annual leave days does a full-time employee receive?
 
-The platform includes Grafana dashboards for monitoring API performance and RAG pipeline execution.
+In [recorded case E01](app/evaluation/results/latest_results.json), the model answered **20 days per calendar year**. The reference passage ranked first both before and after reranking. The API returns the answer, model name and source records so the caller can check the evidence.
 
-![Grafana Monitoring Dashboard](docs/images/grafana-dashboard.png)
+The [API walkthrough](#api-guide) shows how to try this question with a one-sentence policy on a fresh installation.
 
-### API Documentation — Swagger UI
+## Architecture
 
-The platform provides interactive API documentation using FastAPI Swagger UI.
-
-![Swagger API Documentation](swagger-authentication.png)
-
----
-
-## System Architecture
-
-The Enterprise RAG Platform follows a modular architecture combining document intelligence, secure API access, retrieval orchestration, LLM generation, evaluation, and monitoring.
-
-### High-Level Architecture
-
-```text
-                         USER
-                           |
-                           v
-                    FASTAPI BACKEND
-                           |
-                           v
-                  SECURITY MIDDLEWARE
-                           |
-                 +---------+---------+
-                 |         |         |
-                JWT       RBAC      DLAC
-           Authentication Authorization Document Access
-                 |         |         |
-                 +---------+---------+
-                           |
-              +------------+------------+
-              |                         |
-              v                         v
-      DOCUMENT PROCESSING           RAG QUERY
-              |                         |
-              v                         v
-       DOCUMENT INGESTION           LANGGRAPH
-              |                         |
-              v                         v
-           CHUNKING                  RETRIEVAL
-              |                         |
-              v                         v
-         EMBEDDINGS                 RERANKING
-              |                         |
-              v                         v
-           CHROMADB               CONTEXT VALIDATION
-              |                         |
-              |                +--------+--------+
-              |                |                 |
-              |                v                 v
-              |             GENERATE       INSUFFICIENT
-              |                |              CONTEXT
-              |                v
-              |              OLLAMA
-              |           QWEN2.5:3B
-              |                |
-              |                v
-              |         GENERATED ANSWER
-              |                |
-              +----------------+
-                               |
-                               v
-                       CITATION VALIDATION
-                               |
-                               v
-                         FINAL RESPONSE
-
-                  SECURITY & AUDIT LAYER
-                           |
-          +----------------+----------------+
-          |                |                |
-       AUDIT LOGGING   MCP SECURITY   PROMPT INJECTION
-          |                |           PROTECTION
-          |                |
-          v                v
-       SQLITE DB      MCP TOOL ACCESS
-
-                  EVALUATION MODULE
-                           |
-                 +---------+---------+
-                 |                   |
-           RETRIEVAL EVAL       LLM EVALUATION
-                 |                   |
-           Precision@K           LLM JUDGE
-           Recall@K              Qwen2.5:3B
-           Hit Rate@K                |
-           MRR                 Evaluation Metrics
-
-              MONITORING & OBSERVABILITY
-                           |
-                     PROMETHEUS
-                           |
-                           v
-                        GRAFANA
-
-                  DEPLOYMENT LAYER
-                           |
-                     DOCKER COMPOSE
-                           |
-          +----------------+----------------+
-          |                |                |
-        FASTAPI         PROMETHEUS        GRAFANA
-        CONTAINER       CONTAINER         CONTAINER
+```mermaid
+flowchart TD
+    U["Upload a document"] --> C["Extract text and split into chunks"]
+    C --> E["Embed chunks with MiniLM"]
+    E --> V[("ChromaDB")]
+    Q["Ask a question"] --> S["Apply user scope and embed question"]
+    S --> R["Retrieve up to 5 candidates"]
+    V --> R
+    R --> X["Cross-encoder selects up to 3 passages"]
+    X --> L["Ollama generates an answer"]
+    L --> A["Answer, sources and model"]
 ```
 
-### Architecture Components
+The diagram uses the default query limits. [POST /query](app/api/routes.py) calls [RAGPipeline.ask](app/pipeline/rag_pipeline.py) directly. The [LangGraph workflow](app/graph/_workflow.py) provides a separate path that checks context after reranking and can return an insufficient-context response.
 
-- **FastAPI Backend:** Exposes document processing, authentication, and RAG APIs.
-- **Security Layer:** Implements JWT authentication, RBAC, and document-level access control.
-- **Document Processing:** Handles ingestion, chunking, embeddings, and ChromaDB storage.
-- **LangGraph Workflow:** Orchestrates retrieval, reranking, context validation, and generation.
-- **Generation Layer:** Uses Ollama with the configured `qwen2.5:3b` generator model.
-- **Security & Audit:** Implements audit logging, MCP security, prompt injection protection, and citation validation.
-- **Evaluation Module:** Measures retrieval quality and generated answer quality.
-- **Monitoring:** Uses Prometheus and Grafana.
-- **Deployment:** Uses Docker Compose to manage application and monitoring services.
+| Stage | Implementation | What to inspect |
+| --- | --- | --- |
+| Ingestion | [Loaders](app/ingestion/loader_registry.py) and [splitter](app/chunking/text_splitter.py) | The splitter defaults to 800 characters with 150 characters of overlap. It preserves source metadata. |
+| Search | [Retriever](app/retrieval/retriever.py) and [ChromaDB](app/vectorstore/chroma_store.py) | The retriever embeds the question and performs vector similarity search with a metadata filter. |
+| Selection | [Reranker](app/reranking/reranker.py) | A cross-encoder scores question–passage pairs before generation. |
+| Generation | [Generator](app/generation/generator.py) and [prompt builder](app/generation/prompt_builder.py) | Inspect the context passed to Ollama and how the generator returns source references. |
 
----
+<details>
+<summary><strong>Identity, document ownership and audit events</strong></summary>
 
-## Security Architecture
+[Authentication routes](app/api/auth_routes.py) handle registration and login. The [request dependency](app/security/dependencies.py) resolves the signed-in user. Uploads carry an owner ID, and the pipeline filters retrieval by owner for regular users. Administrators can query across owners. The chunk count follows the same scope.
 
-### 1. JWT Authentication
+**Grounding and citation checks.** The prompt labels document excerpts as untrusted context and asks the model to use only the supplied source IDs. The generator checks for missing or unknown citation IDs. A valid ID alone cannot establish that a passage supports a particular claim.
 
-- Token-based user authentication.
-- Secure access to protected API endpoints.
-- Login success and failure audit events.
+The [audit module](app/security/audit.py) records application events. The default SQLite database lives under the API data directory. The [MCP tools](app/mcp/tools.py) support questions, document search and chunk counts through a local STDIO service identity. Configure `MCP_SERVICE_USER_ID` for an active, non-admin service user. The tools scope document access to that user.
 
-### 2. Role-Based Access Control (RBAC)
+</details>
 
-- Role-based authorization.
-- Protected administrative operations.
-- Access restrictions based on assigned user roles.
+<details>
+<summary><strong>Technology stack and repository map</strong></summary>
 
-### 3. Document-Level Access Control (DLAC)
+| Area | Components |
+| --- | --- |
+| [API](app/api/) and [configuration](app/core/config.py) | Python 3.11+, FastAPI, Pydantic, python-dotenv |
+| [Ingestion](app/ingestion/) and [embeddings](app/embeddings/) | LangChain text splitting, `sentence-transformers/all-MiniLM-L6-v2` |
+| [Vector store](app/vectorstore/) and [reranking](app/reranking/) | ChromaDB, `cross-encoder/ms-marco-MiniLM-L-6-v2` |
+| [Generation](app/generation/) and [workflow](app/graph/) | LangChain, Ollama, LangGraph |
+| [Access and audit](app/security/) | JWT, role-based permissions, document ownership, SQLite |
+| [Operations](monitoring/) and [tests](tests/) | CPU PyTorch, Docker Compose, Prometheus, Grafana, pytest |
 
-- Document ownership-based access restrictions.
-- User-level document authorization.
-- Controlled document retrieval.
+The separate [LangGraph example](run_langgraph_integration.py) follows `retrieve` → `rerank` → `check_context`. It routes to `generate` when sufficient evidence is available and to `insufficient_context` otherwise.
 
-### 4. Prompt Injection Protection
+</details>
 
-- Security checks against malicious prompt instructions.
-- Protection for RAG input and context processing.
+## Evaluation
 
-### 5. Citation Validation
+**30 questions · 5 retrieved passages · 3 retained passages**
 
-- Validation of generated answer citations.
-- Citation IDs must match source IDs supplied with retrieved context.
-- Responses with missing or invalid source citations are rejected.
+The [dataset](app/evaluation/dataset.json) covers employee policy (E01–E10), data understanding (D01–D10) and sampling (S01–S10), with ten questions in each group.
 
-### 6. MCP Security
+The [saved judge report](app/evaluation/results/llm_eval_results.json) records a run with `llama3.2:1b` generating answers and `qwen2.5:3b` judging them. All 30 evaluations completed. **24 of 30 answers (80%)** scored at least 0.70 on every judge metric.
 
-- Controlled access to MCP tool operations.
-- Dedicated local STDIO service identity.
-- Owner-based access filtering.
+| Stage | Precision | Recall | Mean reciprocal rank |
+| --- | ---: | ---: | ---: |
+| Retrieval at 5 | 0.140 | 0.700 | 0.650 |
+| Reranking at 3 | 0.217 | 0.650 | 0.625 |
 
-### 7. Audit Logging
+The [retrieval report](app/evaluation/results/latest_results.json) also records **nDCG@3 of 0.632** after reranking. Precision measures the relevant share of the returned passages. Recall measures how much of the reference evidence the search found. Reciprocal rank rewards finding a relevant passage early.
 
-Audit events are recorded for:
+**What changed after reranking?** The shorter list had higher average precision and lower recall. In [case D07](app/evaluation/results/latest_results.json), the reference passage ranked second among the five retrieved passages, then dropped out of the final three. A useful next experiment is to compare both rankings at the same cutoff to separate the effect of reranking from the smaller context budget.
 
-- Document upload — Success/Failure.
-- RAG query — Success/Failure.
-- Document count — Success/Failure.
-- User login — Success/Failure.
+<details>
+<summary><strong>Judge scores and interpretation</strong></summary>
 
-Audit records are stored in SQLite with event details and timestamps.
+| Metric | Mean score |
+| --- | ---: |
+| Faithfulness | 0.9167 |
+| Answer relevance | 0.8667 |
+| Context relevance | 0.9167 |
+| Answer correctness | 0.9667 |
+| Overall | 0.9167 |
 
-**Security Stack:** JWT, RBAC, DLAC, SQLite Audit Logging, and MCP Access Controls.
+Faithfulness checks whether the context supports the claims. Answer relevance measures how directly the response addresses the question. Context relevance measures whether the passages help answer it. Correctness compares the response with the reference answer.
 
----
+The mean score measures average quality across metrics. The pass rate counts answers that met every threshold. These model judgments apply to the recorded configuration and small curated dataset. Changing the model or corpus calls for a fresh evaluation.
 
-## RAG Workflow
+</details>
 
-The platform uses a LangGraph-based workflow to manage question answering.
+[Dataset](app/evaluation/dataset.json) · [Retrieval results](app/evaluation/results/latest_results.json) · [Scoring code](app/evaluation/llm_metrics.py) · [Evaluation guide](app/evaluation/README.md)
 
-1. **Retrieve:** Fetch relevant document chunks from ChromaDB.
-2. **Rerank:** Reorder retrieved chunks using a CrossEncoder model.
-3. **Context Validation:** Check whether sufficient relevant context is available.
-4. **Generate:** Generate a grounded response using the configured local LLM.
-5. **Citation Validation:** Validate that cited source IDs exist in the selected context.
-6. **Insufficient Context:** Return an appropriate response when retrieved context is insufficient.
+## Run locally
 
-### LangGraph Nodes
+Use Git, Docker Desktop with Compose, and Ollama running on the host. The commands below target PowerShell. Use Python 3.11 or later for local unit tests.
 
-- `retrieve`
-- `rerank`
-- `check_context`
-- `generate`
-- `insufficient_context`
-
----
-
-## Evaluation Module
-
-The Evaluation Module measures retrieval performance and generated answer quality.
-
-### 1. Retrieval Evaluation
-
-| Metric | Description |
-|---|---|
-| Precision@K | Proportion of retrieved chunks that are relevant. |
-| Recall@K | Proportion of relevant chunks successfully retrieved. |
-| Hit Rate@K | Whether at least one relevant chunk appears in the top-K results. |
-| MRR | Ranking position of the first relevant result. |
-
-### 2. LLM-based Evaluation
-
-An independent LLM Judge evaluates generated answers using four metrics.
-
-| Metric | Description |
-|---|---|
-| Faithfulness | Measures whether generated claims are supported by retrieved context. |
-| Answer Relevancy | Measures relevance to the user's question. |
-| Context Relevancy | Evaluates relevance of retrieved context to the query. |
-| Answer Correctness | Measures correctness against the expected answer. |
-
-### LLM Model Configuration
-
-| Component | Model |
-|---|---|
-| Generator Model | Ollama — `qwen2.5:3b` |
-| LLM Judge | Ollama — `qwen2.5:3b` |
-| Embedding Model | `sentence-transformers/all-MiniLM-L6-v2` |
-| Reranker Model | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
-
-Generator and Judge configurations are independent. The current deployment uses Qwen2.5:3B for both.
-
-### Evaluation Dataset
-
-The evaluation dataset contains 30 questions distributed across three categories.
-
-| Category | Question IDs | Count |
-|---|---|---:|
-| Employee Policy | E01–E10 | 10 |
-| Data Understanding | D01–D10 | 10 |
-| Sampling | S01–S10 | 10 |
-| **Total** | | **30** |
-
-### Recorded LLM Evaluation Results
-
-The following scores are from the previously recorded evaluation run.
-
-| Metric | Average Score |
-|---|---:|
-| Faithfulness | 91.67% |
-| Answer Relevancy | 86.67% |
-| Context Relevancy | 91.67% |
-| Answer Correctness | 96.67% |
-| Overall Score | 91.67% |
-
-| Execution Metric | Result |
-|---|---:|
-| Total Questions | 30 |
-| Successful Executions | 30 |
-| Failed Executions | 0 |
-| Overall Pass Rate | 80% |
-
-**Recorded evaluation environment:**
-- Generator in that recorded run: `llama3.2:1b`.
-- Judge: `qwen2.5:3b`.
-- Evaluation reports: JSON and CSV.
-
-The current configured generator has since changed to `qwen2.5:3b`. The scores above are historical results and are not a new benchmark run with the current generator.
-
-### Evaluation Implementation
-
-- `app/evaluation/evaluation_runner.py` — Retrieval evaluation execution.
-- `app/evaluation/metrics.py` — Retrieval metric calculations.
-- `app/evaluation/llm_evaluator.py` — LLM Judge and structured evaluation.
-- `app/evaluation/llm_metrics.py` — LLM evaluation metric aggregation.
-- `app/evaluation/llm_eval_runner.py` — End-to-end LLM evaluation execution.
-- `app/evaluation/dataset.json` — Evaluation dataset.
-
-Evaluation reports are stored in JSON and CSV formats under `app/evaluation/results/`.
-
----
-
-## Technology Stack
-
-| Category | Technology |
-|---|---|
-| Programming Language | Python 3.11 |
-| Backend API | FastAPI |
-| LLM Runtime | Ollama |
-| Generator Model | `qwen2.5:3b` |
-| LLM Judge Model | `qwen2.5:3b` |
-| Embedding Model | `sentence-transformers/all-MiniLM-L6-v2` |
-| Vector Database | ChromaDB |
-| Reranking | CrossEncoder |
-| Workflow Orchestration | LangGraph |
-| LLM Framework | LangChain |
-| Structured Evaluation | Pydantic |
-| Monitoring | Prometheus |
-| Visualization | Grafana |
-| Containerization | Docker |
-| Container Management | Docker Compose |
-| Testing | Pytest |
-| Environment Configuration | python-dotenv |
-
----
-
-## Project Structure
-
-```text
-enterprise-rag-platform/
-│
-├── app/
-│   ├── api/
-│   ├── chunking/
-│   ├── core/
-│   ├── embeddings/
-│   ├── evaluation/
-│   ├── generation/
-│   ├── graph/
-│   ├── ingestion/
-│   ├── mcp/
-│   ├── monitoring/
-│   ├── pipeline/
-│   ├── reranking/
-│   ├── retrieval/
-│   ├── security/
-│   └── vectorstore/
-│
-├── data/
-│   └── raw/
-│
-├── docs/
-│   ├── images/
-│   └── PROJECT_FOUNDATION.md
-│
-├── monitoring/
-│   ├── grafana/
-│   └── prometheus.yml
-│
-├── scripts/
-│
-├── tests/
-│   └── unit/
-│
-├── .dockerignore
-├── .env.example
-├── Dockerfile
-├── docker-compose.yml
-├── docker-compose.monitoring.yml
-├── pyproject.toml
-└── README.md
-```
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- Python 3.11 or higher.
-- Docker Desktop.
-- Ollama.
-- Git.
-
-### 1. Clone the Repository
-
-```bash
-git clone https://github.com/Pratik327654/enterprise-rag-platform.git
-cd enterprise-rag-platform
-```
-
-### 2. Configure Environment
-
-Create your local `.env` file using the example configuration.
-
-**Windows PowerShell:**
+### 1. Prepare a fresh checkout
 
 ```powershell
+git clone https://github.com/Pratik327654/enterprise-rag-platform.git
+Set-Location enterprise-rag-platform
 Copy-Item .env.example .env
 ```
 
-Configure the model settings:
+In the local `.env`, add `JWT_SECRET_KEY` with a locally generated random value. The [token module](app/security/token.py) requires this setting and the example file omits it. Keep the file private. Preserve any existing local configuration.
+
+### 2. Configure Ollama
+
+The documented local deployment uses Qwen for both generation and judging. Set these values in `.env` after copying the template, then download the model.
 
 ```env
 LLM_MODEL=qwen2.5:3b
 JUDGE_MODEL=qwen2.5:3b
 ```
 
-Configure all other required values from `.env.example` and your local deployment setup.
-
-**Never commit `.env` or expose credentials and secrets on GitHub.**
-
-### 3. Configure Ollama
-
-Install Ollama and download the required model:
-
-```bash
+```powershell
 ollama pull qwen2.5:3b
 ```
 
-Ensure Ollama is running and accessible from the Docker environment.
+The [example configuration](.env.example) uses `llama3.2:1b` for generation. To match the historical model pair, keep that generator and also run `ollama pull llama3.2:1b`. The recorded scores do not measure the Qwen-only setup.
 
-The API container connects to host Ollama using:
+Keep Ollama running on the host. Compose supplies `OLLAMA_BASE_URL=http://host.docker.internal:11434` to the API container.
 
-```env
-OLLAMA_BASE_URL=http://host.docker.internal:11434
-```
+### 3. Build the CPU image and start the services
 
-### 4. Build the CPU-Optimized API Image
+The [Compose file](docker-compose.yml) expects a prebuilt image with the tag below. Allow time for the first model downloads.
 
-The API Dockerfile installs CPU-only PyTorch dependencies.
-
-```bash
+```powershell
 docker build -t enterprise-rag-platform-api:cpu-test .
-```
-
-The latest verified CPU image was approximately **3.76 GB**, compared with approximately **11.2 GB** for the earlier image — about **66.4% smaller**.
-
-The current Compose API service references this prebuilt image. Therefore, `docker compose build api` may report that there are no services to build.
-
-### 5. Start the Application
-
-```bash
 docker compose up -d
+docker compose ps
+Invoke-RestMethod http://localhost:8000/health
 ```
 
-If you rebuild the API image later, recreate the API service:
+Look for `status` equal to `healthy`, then open [Swagger UI](http://localhost:8000/docs). The health response checks the service. Try a document query to check the full model path.
 
-```bash
+<details>
+<summary><strong>CPU image size and rebuilds</strong></summary>
+
+The [Dockerfile](Dockerfile) installs CPU-only PyTorch. The project recorded a decrease from approximately 11.2 GB to 3.76 GB, about 66.4%. Image size can vary by build. Compose references an image tag, so build it with the command above and recreate only the API service after rebuilding.
+
+```powershell
 docker compose up -d --no-deps --force-recreate api
 ```
 
-Check container status:
+</details>
 
-```bash
-docker compose ps
+## API guide
+
+| Method and route | Purpose |
+| --- | --- |
+| `GET /health` | Check service status, project and version. |
+| `POST /auth/register` | Create a local account with username, email and password. |
+| `POST /auth/login` | Submit `username_or_email` and password to obtain a bearer token. |
+| `POST /documents/upload` | Submit one PDF, DOCX or TXT file as multipart field `file`. |
+| `GET /documents/count` | Read `total_chunks` for the current scope. A single document can produce many chunks. |
+| `POST /query` | Receive `answer`, `sources` and `model`. |
+
+### Try a question in Swagger UI
+
+1. Register and log in. Use **Authorize** with your local bearer token.
+2. Create a text file containing the sentence “Full-time employees receive 20 days of annual leave per calendar year.” Upload it and check `chunks_stored`.
+3. Open **POST /query**, choose **Try it out** and submit the request below.
+
+```json
+{
+  "question": "How many annual leave days does a full-time employee receive?",
+  "top_k": 5,
+  "top_n": 3
+}
 ```
 
-Check API health:
+Compare the returned answer with the uploaded sentence. Inspect each source's `source_id` and `source`. Page numbers and chunk IDs can be absent.
 
-```bash
-curl http://localhost:8000/health
-```
+[Request and response schemas](app/api/schemas.py) · [Swagger screenshot](docs/images/swagger-api.png)
 
-### Application Access
+<details>
+<summary><strong>View Swagger authentication screenshot</strong></summary>
 
-| Service | URL |
-|---|---|
-| FastAPI | http://localhost:8000 |
-| Swagger API Documentation | http://localhost:8000/docs |
-| Health Check | http://localhost:8000/health |
-| Prometheus | http://localhost:9090 |
-| Grafana | http://localhost:3000 |
-| Metrics Endpoint | http://localhost:8000/metrics |
+![Swagger authentication interface](swagger-authentication.png)
 
----
+</details>
 
-## Monitoring and Observability
-
-The platform uses Prometheus to collect application metrics and Grafana to visualize them.
-
-### Monitoring Capabilities
-
-- API request counts.
-- API request duration.
-- API error metrics.
-- RAG pipeline stage duration.
-
-### RAG Pipeline Stages
-
-- Document Loading.
-- Chunking.
-- Embedding.
-- Vector Storage.
-- Retrieval.
-- Reranking.
-- Generation.
-
-Grafana dashboards provide visibility into application performance, request latency, traffic, errors, and available pipeline-stage observations.
-
----
-
-## Testing and Validation
-
-The platform includes unit testing and functional verification across its major components.
-
-### Test Coverage
-
-- API health checks.
-- Document upload and ingestion.
-- RAG question-answering workflow.
-- LangGraph workflow execution.
-- Retrieval and reranking validation.
-- Retrieval evaluation metrics.
-- LLM-based evaluation.
-- Authentication and authorization.
-- Audit logging.
-- ChromaDB persistence.
-- Docker container health checks.
-- Prometheus and Grafana monitoring.
-
-### Latest Test Results
-
-| Test Suite | Result |
-|---|---:|
-| Unit tests | 190 passed |
-| Full pytest suite | **195 passed** |
-| Failed tests in full suite | **0** |
-
-Run the full test suite:
-
-```bash
-python -m pytest -q
-```
-
-Run only unit tests:
-
-```bash
-python -m pytest tests/unit -q
-```
-
-### Functional Verification
-
-The following checks were reported during final project validation:
-
-- API health endpoint returned `Healthy` after Docker container recreation.
-- Admin and normal-user login were verified.
-- Document upload completed successfully and stored chunks.
-- Multiple different RAG questions returned generated answers with source citations.
-- Citation validation remained enabled and rejects missing or invalid source IDs.
-
-**Citation verification note:** These smoke tests confirm answer generation and citation presence. Claim-level verification that each cited passage fully supports every answer statement remains a separate evaluation task.
-
-### Audit Logging Verification
-
-The following audit events were checked in the SQLite database:
-
-- Document upload — Success and Failure.
-- RAG query — Success.
-- Document count — Success.
-- Login — Success.
-
-The login failure audit implementation is present but has not been manually verified against the database.
-
-### Running LLM-based Evaluation
-
-The evaluation runner can be executed inside the API container:
-
-```bash
-docker compose exec api python -m app.evaluation.llm_eval_runner
-```
-
-Evaluation reports are generated in:
-
-```text
-app/evaluation/results/
-```
-
-- `llm_eval_results.json`
-- `llm_eval_results.csv`
-
-Evaluation execution requires the configured Ollama models to be available and Ollama to be accessible from the API container.
-
----
-
-## Docker Services
+## Monitoring
 
 | Service | Container | Port |
 |---|---|---:|
@@ -602,44 +200,67 @@ Evaluation execution requires the configured Ollama models to be available and O
 | Prometheus | rag-prometheus | 9090 |
 | Grafana | rag-grafana | 3000 |
 
-The current API image is `enterprise-rag-platform-api:cpu-test`.
+The API exports request counts, durations and errors. Stage timers cover document loading, chunking, embedding, vector storage, retrieval, reranking and generation.
 
-The local CPU deployment mounts `./data_cpu` at `/app/data` for its security database. This runtime data directory should remain local and must not be committed.
+![Grafana dashboard showing RAG service metrics](docs/images/grafana-dashboard.png)
 
-Persistent Docker volumes and mounted directories are used to retain application and monitoring data.
+If answers slow down, compare retrieval, reranking and generation timings in the [pipeline](app/pipeline/rag_pipeline.py). Inspect the matching time window in [Grafana](http://localhost:3000). [Prometheus](http://localhost:9090) collects metrics from the [API metrics endpoint](http://localhost:8000/metrics).
 
----
+Compose mounts `./chroma_db` for the vector store and `./data_cpu` for application data. Keep both local. Stop the stack with `docker compose down` when finished.
 
-## Engineering Documentation
+## Tests and reproducibility
 
-Additional project documentation is available in the `docs/` directory.
+**Previously reported validation** · 190 unit tests passed. The full suite recorded 195 passes and zero failures. The full-suite count includes the unit tests. These figures describe an earlier run.
 
-- `docs/PROJECT_FOUNDATION.md` — Project foundation, architecture, implementation details, and evaluation documentation.
+<details>
+<summary><strong>Functional checks and audit coverage</strong></summary>
 
----
+The project recorded a healthy API after container recreation, successful administrator and regular-user sign-ins, document storage, and answers with source citations. Tests cover loaders, chunking, storage, search, reranking, generation, graph routing, evaluation, monitoring, MCP and audit events.
 
-## Future Enhancements
+The database checks covered successful and failed uploads, successful queries, document counts and sign-ins. The project reports that failed-login logging is implemented but still needs manual database verification.
 
-- **Advanced Agentic AI:** Introduce autonomous AI agents for complex document workflows.
-- **Multi-Agent Orchestration:** Coordinate specialized agents for retrieval, analysis, and response generation.
-- **Advanced Security Monitoring:** Add suspicious activity detection and security alerts.
-- **Audit Dashboard:** Provide searchable audit history and administrative monitoring.
-- **Remote MCP Authentication:** Improve identity propagation and authentication for remote multi-user MCP environments.
-- **RAG Optimization:** Improve retrieval quality, reranking, and response generation.
-- **LLM Optimization:** Explore larger and more capable models.
-- **Scalability:** Improve deployment architecture and production readiness.
-- **Advanced Observability:** Expand monitoring, tracing, and alerting capabilities.
+</details>
 
----
+From the repository root in a Python 3.11+ virtual environment, install the development dependencies and run the [unit suite](tests/unit).
 
-## Author
+```powershell
+python -m pip install -e ".[dev]"
+python -m pytest tests/unit -q
+# Full suite
+python -m pytest -q
+```
 
-**Pratik Nichalk**
+The API tests use test doubles. To exercise real services, run the upload and query walkthrough above. For a new evaluation, prepare the matching corpus and check the reference chunk IDs against your local index before comparing scores. Keep a copy of the existing reports before running the evaluation scripts.
 
-AI Engineering | Generative AI | Machine Learning | RAG | LangGraph
+<details>
+<summary><strong>Run the LLM evaluation and retain the reports</strong></summary>
 
-GitHub: [Pratik327654](https://github.com/Pratik327654)
+Use an evaluation index populated with the matching documents and make sure both configured models are available. The runner writes into the container. Copy the output to a fresh local directory before recreating the container.
 
----
+```powershell
+docker compose exec api python -m app.evaluation.llm_eval_runner
+docker compose cp api:/app/app/evaluation/results ./evaluation-export
+```
 
-If you find this project useful, feel free to explore the repository and its implementation.
+Review `llm_eval_results.json` for individual judgments and `llm_eval_results.csv` for row-by-row comparisons. The [retrieval metrics](app/evaluation/metrics.py) and [judge implementation](app/evaluation/llm_evaluator.py) measure different stages.
+
+</details>
+
+[Retrieval runner](app/evaluation/evaluation_runner.py) · [Judge runner](app/evaluation/llm_eval_runner.py) · [LangGraph example](run_langgraph_integration.py)
+
+## Engineering notes
+
+[Project foundation](docs/PROJECT_FOUNDATION.md) · [Challenges and lessons learned](PROJECT_CHALLENGES_AND_LEARNINGS.md) · [Monitoring configuration](monitoring/)
+
+<details>
+<summary><strong>Planned work</strong></summary>
+
+- Compare retrieval settings, rerankers and larger language models on the same corpus.
+- Explore agent workflows and multi-agent coordination for document analysis.
+- Improve remote MCP identity propagation and add a searchable audit dashboard with security alerts.
+- Extend tracing and alerting, then evaluate deployment options for larger workloads.
+
+</details>
+
+**Pratik Nichal** · [GitHub](https://github.com/Pratik327654) · [LinkedIn](https://www.linkedin.com/in/pratik-nichal/)
+
